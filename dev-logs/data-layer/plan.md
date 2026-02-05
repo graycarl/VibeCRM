@@ -21,12 +21,18 @@
 
 ### 2.2 DSL 规范
 - 接口：`dal.query(dsl: str, params: dict = None) -> List[Record]`。
-- 示例：`SELECT field1, field2 FROM account WHERE status = :status`。
-- 行为：
+- 语法：基于标准 SQL 子集。
+  - 支持 `SELECT ... FROM ... WHERE ... ORDER BY ... LIMIT ... OFFSET ...`。
+  - **条件逻辑**：支持 `AND` / `OR` 及括号 `()` 嵌套优先级。
+  - **操作符**：`=`、`!=`、`IN`、`NOT IN`、`>`、`>=`、`<`、`<=`、`LIKE`、`IS NULL`、`IS NOT NULL`。
+  - **参数绑定**：使用 `:param_name` 语法。
+- 限制：
   - 必须显式 `FROM <object>`。
   - 必须显式列出字段（不支持 `*`）。
-  - 分页 `LIMIT/OFFSET` 仅裁切数据，不返回 Total Count（需额外查询 `SELECT COUNT(id) FROM ...`）。
-  - 错误处理：语法错误或未知字段抛出基础异常（无模糊建议）。
+  - 暂不支持跨对象字段引用（如 `owner.name`，遇点号报错）。
+  - 分页 `LIMIT/OFFSET` 仅裁切数据，不返回 Total Count。
+- **解析引擎**：引入 `sqlglot` 库将 DSL 解析为 AST，再转译为 SQLAlchemy 查询。
+- **安全校验**：AST 遍历阶段严格校验所有对象名与字段名是否在 Metadata 白名单中。
 
 ### 2.3 Record 对象设计
 - **动态访问**：支持 `record.field` 和 `record['field']` 访问。
@@ -58,8 +64,11 @@
    - 初始化 `DataAccessLayer` 骨架。
 
 2. **DSL 解析与查询**
-   - 实现 `QueryParser`: 提取 `FROM` 表名，调用 Provider 验证对象与字段。
-   - 实现 `QueryBuilder`: 生成 SQL，处理参数绑定。
+   - 引入 `sqlglot` 依赖。
+   - 实现 `QueryBuilder`: 遍历 `sqlglot` 生成的 AST。
+     - 节点访问器：处理 `Select`, `Table`, `Column`, `Where`, `Order`, `Limit`, `Offset`。
+     - 转译逻辑：将 AST 节点转为 SQLAlchemy 表达式（`and_`, `or_`, `column == value` 等）。
+     - 白名单校验：在访问 Column/Table 节点时校验 Metadata。
    - 实现 `dal.query`: 执行并返回 `List[Record]`。
 
 3. **写操作与级联**
