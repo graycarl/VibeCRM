@@ -88,12 +88,32 @@ QueryBuilder 采用 **AST Transformation + SQL Generation** 模式，解耦 SQLA
 3.  **Generate SQL**: 调用 `ast.sql(dialect="sqlite")` 生成物理 SQL 字符串。
 4.  **Execute**: `session.execute(text(final_sql), params)`。
 
-## 6. 错误处理示例
+## 7. 执行与实例化细节 (Execution & Instantiation)
 
-| 输入 DSL | 预期行为 | 错误类型 |
+### 7.1 查询执行流程
+1. **SQL 生成**: QueryBuilder 生成物理 SQL 字符串。
+2. **执行**: `session.execute(text(sql), params)` 获取 `ResultProxy`。
+3. **行遍历 (Iterative Construction)**:
+   - 遍历每一行结果 (`Row`).
+   - 将 Row 转换为原始字典。
+   - **类型转换 (Type Casting)**: 调用 `TypeConverter` 组件，根据 Metadata 将原始值转换为 Python 强类型。
+   - **实例化**: 创建 `Record` 对象，传入处理后的字典。
+
+### 7.2 类型转换 (TypeConverter)
+由于 SQLite 类型系统较弱，DAL 必须在读取时进行显式转换（Strict Type 策略）：
+
+| MetaField 类型 | SQLite 原始值 | Python 目标类型 |
 | :--- | :--- | :--- |
-| `SELECT * FROM account` | **Reject** | `QueryParseError: Wildcard selection is not allowed` |
-| `SELECT name FROM unknown` | **Reject** | `QueryParseError: Unknown object 'unknown'` |
-| `SELECT bad FROM account` | **Reject** | `QueryParseError: Unknown field 'bad'` |
-| `SELECT owner FROM account` | **Reject** | `QueryParseError: Lookup field 'owner' cannot be selected directly` |
-| `SELECT owner.name FROM account` | **Reject** | `QueryParseError: Cross-object reference is not supported yet` |
+| **Boolean** | `0` / `1` | `bool` |
+| **Date** | ISO String | `datetime.date` |
+| **Datetime** | ISO String | `datetime.datetime` (TimeZone aware if possible) |
+| **JSON** | JSON String | `dict` / `list` |
+| **Number** | `int` / `float` | `int` / `float` |
+| **Lookup/Text** | `str` | `str` |
+
+### 7.3 Record 键名映射
+- **Physical Column**: 保持与 DSL SELECT 子句一致。
+  - DSL `SELECT manager_id` -> Record key `manager_id`.
+  - DSL `SELECT name` -> Record key `name`.
+- **Logical Field Reservation**:
+  - `record.manager` (无后缀) 预留给未来关联对象引用。如果 DSL 未显式 SELECT (目前不支持)，访问该属性抛错。
