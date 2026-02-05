@@ -33,8 +33,10 @@ DSL 采用 **Standard SQL (Dialect: Default/Postgres)** 的严格子集。解析
 ### 3.3 值类型 (Literals)
 - **String**: 单引号 `'text'` (推荐) 或双引号 `"text"`
 - **Number**: `123`, `12.34`
-- **Boolean**: `TRUE`, `FALSE` (不区分大小写)
+- **Boolean**: `TRUE`, `FALSE` (不区分大小写)。生成 SQL 时转换为 `1`/`0` 或 `TRUE`/`FALSE`。
 - **Null**: `NULL`
+- **Date/Datetime**: 视为字符串字面量（ISO 8601 格式），例如 `'2023-10-01'`。底层直接作为字符串比较。
+- **Lookup ID**: 视为字符串字面量（UID），例如 `'u-123'`。
 
 ### 3.4 参数绑定 (Parameter Binding)
 这是**推荐**的值传递方式，防止注入并提升复用性。
