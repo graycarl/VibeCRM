@@ -59,7 +59,9 @@
 
 ### 3. 任务拆解
 1. **基础组件**
+   - **重构系统字段元数据**: 将 `MetaService` 及 `seeds.py` 中的系统字段 `owner_id` 重命名为 `owner` (类型 Lookup)，确保与自定义 Lookup 字段模型一致。
    - 定义 `MetadataProvider` 接口与 `Record` 类。
+   - 实现 `TypeConverter` 组件。
    - 在 `MetaService` 中实现该接口适配。
    - 初始化 `DataAccessLayer` 骨架。
 
