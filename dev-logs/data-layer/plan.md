@@ -35,48 +35,39 @@
 - **安全校验**：AST 遍历阶段严格校验所有对象名与字段名是否在 Metadata 白名单中。
 
 ### 2.3 Record 对象设计
-- **动态访问**：支持 `record.field` 和 `record['field']` 访问。
-- **严格字段控制 (Strict Partial Loading)**：仅允许访问和修改 DSL 中显式 `SELECT` 的字段。访问或写入未加载的字段将抛出 `AttributeError/KeyError`。
-- **变更追踪 (Dirty Tracking)**：内部维护初始值与当前值。
-  - 变更获取：通过模块级函数 `dal.get_changes(record) -> Dict[str, Tuple[Any, Any]]` 获取，返回 `{field: (old_val, new_val)}`。
-- **序列化与显示**：
-  - `__repr__`：仅显示摘要（`uid` + Name Field）。
-  - API 响应：提供 `RecordJSONEncoder` 以支持 FastAPI 直接序列化。
+- **详见**: [Record Design Specification](./record.md)
+- **核心**: 简单的 Python 对象，支持属性访问、Dirty Checking（Top-Level Only）、Pydantic 序列化兼容。
+- **限制**: 不支持嵌套对象的变更追踪；无上下文（Context-Free），需通过 DAL 保存。
 
 ### 2.4 写入流程与级联
-- `create_records`: 批量插入，严格校验字段存在性。
-- `update_records`: 按 UID 批量更新。
-- `delete_records(object_name, uids)`:
-  1. 开启事务。
-  2. 通过 `MetadataProvider` 检查该对象是否作为其他对象的 `Master-Detail` Lookup 目标。
-  3. 若有级联子对象，先递归查找并调用 `delete_records` 删除子记录（深度优先）。
-  4. 删除当前对象记录。
-  5. 提交事务。
+- **DataService**：依旧执行 `_validate_data`、系统字段保护、record_type 规则等。
+- **DAL 接口**：
+  - `create_records(object_name, records: List[Dict])`：批量插入，自动生成 UUID/时间戳。
+  - `update_records(object_name, records: List[Dict])`：仅更新 Dirty 字段，自动刷新 `modified_on`。
+  - `delete_records(object_name, uids: List[str])`：按 UID 批量删除（单表事务）。
+- **级联删除**：**暂不支持**（Wait），后续迭代根据 Master-Detail 元数据补充。
+- **一致性**：严格模式，未知字段直接抛错。
 
 ### 2.5 异常与一致性
-- `MetadataProvider` 每次调用均实时查询 DB（无 DAL 层缓存）。
-- 遇到物理表缺列、字段未知、SQL 执行错误，直接抛出 `DataLayerError` 及其子类。
+- **MetadataProvider**：实时查询（无缓存）。
+- **异常**：`DataLayerError`（基类）及 `QueryParseError`、`DataWriteError` 等。
 
 ### 3. 任务拆解
 1. **基础组件**
    - **重构系统字段元数据**: 将 `MetaService` 及 `seeds.py` 中的系统字段 `owner_id` 重命名为 `owner` (类型 Lookup)，确保与自定义 Lookup 字段模型一致。
-   - 定义 `MetadataProvider` 接口与 `Record` 类。
-   - 实现 `TypeConverter` 组件。
-   - 在 `MetaService` 中实现该接口适配。
+   - 定义 `MetadataProvider` 接口与 `Record` 类（参考 `record.md`）。
    - 初始化 `DataAccessLayer` 骨架。
 
 2. **DSL 解析与查询**
-   - 引入 `sqlglot` 依赖。
-   - 实现 `QueryBuilder`: 遍历 `sqlglot` 生成的 AST。
-     - 节点访问器：处理 `Select`, `Table`, `Column`, `Where`, `Order`, `Limit`, `Offset`。
-     - 转译逻辑：将 AST 节点转为 SQLAlchemy 表达式（`and_`, `or_`, `column == value` 等）。
-     - 白名单校验：在访问 Column/Table 节点时校验 Metadata。
-   - 实现 `dal.query`: 执行并返回 `List[Record]`。
+   - 引入 `sqlglot`。
+   - 实现 `QueryParser` 与 `QueryBuilder`（参考 `test-cases.md` Case 2.x）。
+   - 实现 `dal.query`。
 
-3. **写操作与级联**
+3. **写操作 DAL**
    - 实现 `create_records` / `update_records` (Strict Mode)。
-   - 实现 `delete_records`: 重点实现递归级联删除逻辑与单一大事务管理。
+   - 实现 `delete_records` (Single Table Transaction)。
+   - 参考 `test-cases.md` Case 3.x。
 
 4. **集成与测试**
    - 修改 `DataService` 使用新 DAL。
-   - 编写单元测试覆盖 DSL 解析、级联删除、事务回滚。
+   - 编写单元测试（覆盖 `test-cases.md` 所有 Case）。
