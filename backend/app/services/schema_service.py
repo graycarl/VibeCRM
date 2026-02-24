@@ -20,7 +20,7 @@ class SchemaService:
             Column("uid", String(36), unique=True, nullable=False),
             Column("created_on", String), # Storing as ISO string
             Column("modified_on", String),
-            Column("owner_id", Integer, nullable=True), # FK to User (data_user.id)
+            Column("owner", Integer, nullable=True), # FK to User (data_user.id)
             Column("record_type", String, nullable=True) # Storing record type name
         )
         

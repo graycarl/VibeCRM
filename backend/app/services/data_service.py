@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 from app.db.session import engine
 from app.services.meta_service import meta_service
+from app.services.dal_service import dal_service
 from typing import Dict, Any, List, Optional
 import uuid
 import logging
@@ -173,49 +174,43 @@ class DataService:
              data = data.model_dump(exclude_unset=True)
         
         self._validate_data(db, object_name, data, is_create=True)
-        obj = meta_service.get_object_by_name(db, object_name)
-        if not obj:
-            raise ValueError(f"Object {object_name} not found")
         
-        table_name = f"data_{object_name}"
+        # Add owner if provided
+        if user_id is not None:
+             data["owner"] = user_id
+             
+        # Call DAL
+        created_records = dal_service.create_records(db, object_name, [data])
+        if not created_records:
+             raise ValueError("Failed to create record")
+             
+        record = created_records[0].to_dict()
         
-        record_uid = str(uuid.uuid4())
-        now = datetime.now(timezone.utc).isoformat()
-        
-        # Remove system managed fields from data to prevent override
-        data.pop("id", None)
-        data.pop("uid", None)
-        data.pop("created_on", None)
-        data.pop("modified_on", None)
-        data.pop("owner_id", None)
-
-        insert_data = {
-            "uid": record_uid,
-            "created_on": now,
-            "modified_on": now,
-            "owner_id": user_id,
-            **data
-        }
-        
-        columns = ", ".join(insert_data.keys())
-        placeholders = ", ".join([f":{k}" for k in insert_data.keys()])
-        
-        stmt = text(f"INSERT INTO {table_name} ({columns}) VALUES ({placeholders})")
-        
-        with engine.begin() as conn:
-            conn.execute(stmt, insert_data)
+        # Enrich
+        self._enrich_lookup_fields(db, object_name, [record])
+        self._enrich_metadata_fields(db, object_name, [record])
             
-        return self.get_record(db, object_name, record_uid)
+        return record
 
     def get_record(self, db: Session, object_name: str, record_uid: str) -> Optional[Dict[str, Any]]:
-        table_name = f"data_{object_name}"
-        stmt = text(f"SELECT * FROM {table_name} WHERE uid = :uid")
+        obj = meta_service.get_object_by_name(db, object_name)
+        if not obj:
+             return None
         
-        with engine.connect() as conn:
-            result = conn.execute(stmt, {"uid": record_uid}).mappings().fetchone()
-            
-        if result:
-            record = dict(result)
+        fields = [f.name for f in obj.fields]
+        if "id" not in fields:
+             fields.append("id")
+        select_clause = ", ".join(fields)
+        dsl = f"SELECT {select_clause} FROM {object_name} WHERE uid = :uid"
+        
+        try:
+            records = dal_service.query(db, dsl, {"uid": record_uid})
+        except Exception as e:
+            logger.error(f"Failed to get record: {e}")
+            return None
+        
+        if records:
+            record = records[0].to_dict()
             self._enrich_lookup_fields(db, object_name, [record])
             self._enrich_metadata_fields(db, object_name, [record])
             return record
@@ -231,35 +226,33 @@ class DataService:
         
         # Count total records
         count_stmt = text(f"SELECT COUNT(*) FROM {table_name}")
+        total = db.execute(count_stmt).scalar()
         
-        # Determine sorting
+        # Build DSL
+        fields = [f.name for f in obj.fields]
+        if "id" not in fields:
+             fields.append("id")
+        select_clause = ", ".join(fields)
+        dsl = f"SELECT {select_clause} FROM {object_name}"
+        
         order_clause = "created_on DESC"
         
         if sort_field:
-            # Security check: verify field exists in metadata
-            valid_field = next((f for f in obj.fields if f.name == sort_field), None)
+            if sort_field == 'id':
+                 sort_field = 'created_on'
             
-            # Allow sorting by system fields if needed, or strictly by defined fields
-            # Here we strictly check against metadata fields plus common system fields
-            system_fields = ['created_on', 'modified_on', 'id', 'uid']
-            
-            if valid_field or sort_field in system_fields:
-                # Sanitize sort order
-                direction = "ASC" if sort_order and sort_order.upper() == "ASC" else "DESC"
-                
-                # Use quoted identifier to be safe (although we validated existence)
-                preparer = engine.dialect.identifier_preparer
-                safe_col = preparer.quote(sort_field)
-                order_clause = f"{safe_col} {direction}"
+            direction = "ASC" if sort_order and sort_order.upper() == "ASC" else "DESC"
+            order_clause = f"{sort_field} {direction}"
 
-        # Fetch data
-        stmt = text(f"SELECT * FROM {table_name} ORDER BY {order_clause} LIMIT :limit OFFSET :skip")
+        dsl += f" ORDER BY {order_clause} LIMIT {limit} OFFSET {skip}"
         
-        with engine.connect() as conn:
-            total = conn.execute(count_stmt).scalar()
-            result = conn.execute(stmt, {"limit": limit, "skip": skip}).mappings().all()
+        try:
+            records = dal_service.query(db, dsl)
+        except Exception as e:
+            logger.error(f"Failed to list records: {e}")
+            raise e
             
-        items = [dict(row) for row in result]
+        items = [r.to_dict() for r in records]
         self._enrich_lookup_fields(db, object_name, items)
         self._enrich_metadata_fields(db, object_name, items)
             
@@ -274,38 +267,59 @@ class DataService:
              data = data.model_dump(exclude_unset=True)
 
         self._validate_data(db, object_name, data, is_create=False)
-        table_name = f"data_{object_name}"
+        
+        # Get existing record as Record object
+        obj = meta_service.get_object_by_name(db, object_name)
+        if not obj:
+             return None
+             
+        fields = [f.name for f in obj.fields]
+        if "id" not in fields:
+             fields.append("id")
+        select_clause = ", ".join(fields)
+        dsl = f"SELECT {select_clause} FROM {object_name} WHERE uid = :uid"
+        
+        try:
+            records = dal_service.query(db, dsl, {"uid": record_uid})
+        except Exception as e:
+            logger.error(f"Failed to get record for update: {e}")
+            return None
+            
+        if not records:
+             return None
+
+        record = records[0]
         
         # Remove protected fields
         data.pop("id", None)
         data.pop("uid", None)
         data.pop("created_on", None)
         data.pop("modified_on", None)
-        # Remove any lookup label fields that might be passed back from frontend
         keys_to_remove = [k for k in data.keys() if k.endswith("__label")]
         for k in keys_to_remove:
             del data[k]
         
         if not data:
-            return self.get_record(db, object_name, record_uid)
+            res = record.to_dict()
+            self._enrich_lookup_fields(db, object_name, [res])
+            self._enrich_metadata_fields(db, object_name, [res])
+            return res
 
-        data["modified_on"] = datetime.now(timezone.utc).isoformat()
-        
-        set_clauses = ", ".join([f"{k} = :{k}" for k in data.keys()])
-        stmt = text(f"UPDATE {table_name} SET {set_clauses} WHERE uid = :uid")
-        
-        with engine.begin() as conn:
-            conn.execute(stmt, {**data, "uid": record_uid})
+        for k, v in data.items():
+            setattr(record, k, v)
             
-        return self.get_record(db, object_name, record_uid)
+        updated_records = dal_service.update_records(db, object_name, [record])
+        if not updated_records:
+             return None
+             
+        result = updated_records[0].to_dict()
+        self._enrich_lookup_fields(db, object_name, [result])
+        self._enrich_metadata_fields(db, object_name, [result])
+        return result
 
     def delete_record(self, db: Session, object_name: str, record_uid: str) -> bool:
-        table_name = f"data_{object_name}"
-        stmt = text(f"DELETE FROM {table_name} WHERE uid = :uid")
-        
-        with engine.begin() as conn:
-            result = conn.execute(stmt, {"uid": record_uid})
-            return result.rowcount > 0
+        count = dal_service.delete_records(db, object_name, [record_uid])
+        return count > 0
 
     def migrate_picklist_values(self, db: Session, field_id: str, old_value: str, new_value: Optional[str]):
         field = meta_service.get_field(db, field_id)
@@ -326,3 +340,4 @@ class DataService:
             conn.execute(stmt, {"new_value": new_value, "old_value": old_value})
 
 data_service = DataService()
+dal_service.set_provider(meta_service)

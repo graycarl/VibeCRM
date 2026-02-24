@@ -24,6 +24,7 @@ from unittest.mock import patch
 def mock_engines():
     with patch("app.services.schema_service.engine", test_engine), \
          patch("app.services.data_service.engine", test_engine), \
+         patch("app.services.dal_service.engine", test_engine), \
          patch("app.db.seeds.engine", test_engine), \
          patch("app.services.auth_service.engine", test_engine):
         yield

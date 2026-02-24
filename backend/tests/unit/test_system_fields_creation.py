@@ -32,7 +32,7 @@ class TestSystemFieldsAutoCreation:
         assert "uid" in field_names, "uid field should be created automatically"
         assert "created_on" in field_names, "created_on field should be created automatically"
         assert "modified_on" in field_names, "modified_on field should be created automatically"
-        assert "owner_id" in field_names, "owner_id field should be created automatically"
+        assert "owner" in field_names, "owner field should be created automatically"
         
         # Verify record_type is NOT created when has_record_type=False
         assert "record_type" not in field_names, "record_type should not be created when has_record_type=False"
@@ -87,16 +87,16 @@ class TestSystemFieldsAutoCreation:
         assert modified_on_field.is_required == True, "modified_on should be required"
         assert modified_on_field.label == "Modified On", "modified_on should have correct label"
         
-        # Test owner_id field
-        owner_id_field = fields_dict.get("owner_id")
-        assert owner_id_field is not None, "owner_id field should exist"
-        assert owner_id_field.source == "system", "owner_id should have source='system'"
-        assert owner_id_field.data_type == "Lookup", "owner_id should have data_type='Lookup'"
-        assert owner_id_field.is_required == True, "owner_id should be required"
-        assert owner_id_field.label == "Owner", "owner_id should have correct label"
+        # Test owner field
+        owner_field = fields_dict.get("owner")
+        assert owner_field is not None, "owner field should exist"
+        assert owner_field.source == "system", "owner should have source='system'"
+        assert owner_field.data_type == "Lookup", "owner should have data_type='Lookup'"
+        assert owner_field.is_required == True, "owner should be required"
+        assert owner_field.label == "Owner", "owner should have correct label"
         # Verify that lookup configuration uses lookup_object field instead of options
-        assert owner_id_field.lookup_object == "user", "owner_id should reference user object"
-        assert owner_id_field.options is None, "owner_id should not have options"
+        assert owner_field.lookup_object == "user", "owner should reference user object"
+        assert owner_field.options is None, "owner should not have options"
         
         # Cleanup
         try:
@@ -167,7 +167,7 @@ class TestSystemFieldsAutoCreation:
         assert "record_type" not in field_names, "record_type field should NOT be created when has_record_type=False"
         
         # Verify only the 4 core system fields are present
-        assert len(fields) == 4, "Should have exactly 4 system fields (uid, created_on, modified_on, owner_id)"
+        assert len(fields) == 4, "Should have exactly 4 system fields (uid, created_on, modified_on, owner)"
         
         # Cleanup
         try:

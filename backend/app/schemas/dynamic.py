@@ -15,7 +15,7 @@ def create_dynamic_model(obj_meta):
     
     for field in obj_meta.fields:
         # Skip auto-generated system fields
-        if field.name in ('uid', 'created_on', 'modified_on', 'owner_id'):
+        if field.name in ('uid', 'created_on', 'modified_on', 'owner'):
             continue
             
         field_type = str

@@ -35,7 +35,7 @@ class MetaService:
         {"name": "uid", "label": "UID", "data_type": "Text", "is_required": True},
         {"name": "created_on", "label": "Created On", "data_type": "Datetime", "is_required": True},
         {"name": "modified_on", "label": "Modified On", "data_type": "Datetime", "is_required": True},
-        {"name": "owner_id", "label": "Owner", "data_type": "Lookup", "is_required": True, "lookup_object": "user"},
+        {"name": "owner", "label": "Owner", "data_type": "Lookup", "is_required": True, "lookup_object": "user"},
     ]
 
     def create_object(self, db: Session, obj_in: MetaObjectCreate) -> MetaObject:
@@ -592,6 +592,12 @@ class MetaService:
         db.delete(db_role)
         db.commit()
         return True
+
+    def get_field_by_name(self, db: Session, object_name: str, field_name: str) -> Optional[MetaField]:
+        return db.query(MetaField).join(MetaObject).filter(
+            MetaObject.name == object_name,
+            MetaField.name == field_name
+        ).first()
 
     def get_metadata_scopes(self) -> List[Dict[str, str]]:
         return [
