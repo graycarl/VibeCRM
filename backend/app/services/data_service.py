@@ -241,8 +241,10 @@ class DataService:
             if sort_field == 'id':
                  sort_field = 'created_on'
             
-            direction = "ASC" if sort_order and sort_order.upper() == "ASC" else "DESC"
-            order_clause = f"{sort_field} {direction}"
+            # Security check: verify field exists in metadata or is a common system field
+            if sort_field in fields or sort_field in ['created_on', 'modified_on', 'uid', 'owner']:
+                direction = "ASC" if sort_order and sort_order.upper() == "ASC" else "DESC"
+                order_clause = f"{sort_field} {direction}"
 
         dsl += f" ORDER BY {order_clause} LIMIT {limit} OFFSET {skip}"
         
